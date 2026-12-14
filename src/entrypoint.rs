@@ -648,6 +648,8 @@ pub(crate) fn run() -> eframe::Result<()> {
         #[cfg(feature = "demo")]
         let creator_shot = shot.clone();
         let mini = lease.peek(MiniWindow::wanted);
+        // Only the main window is ever see-through for Window effects.
+        let see_through = mini.is_none() && lease.peek(app::App::window_effects_wanted);
         let geometry = lease.peek(main_geometry);
         let locale = lease.peek(|app| app.locale);
         #[cfg(feature = "demo")]
@@ -667,6 +669,7 @@ pub(crate) fn run() -> eframe::Result<()> {
         #[cfg(not(feature = "demo"))]
         let options = native_options(false, mini, None, geometry);
         let options = profile_options(options, window_file.clone());
+        let options = effects_options(options, see_through);
         #[cfg(windows)]
         let thumbbar_enabled = desktop_surfaces && options.viewport.taskbar != Some(false);
         #[cfg(target_os = "linux")]
@@ -725,7 +728,17 @@ pub(crate) fn run() -> eframe::Result<()> {
                     spotifast::window::skip_x11_taskbar(handle.as_raw());
                 }
             }
+            app.effects_window = see_through;
             app.attach(&cc.egui_ctx);
+            // The material goes behind the window before its first frame,
+            // so it never shows a frame of bare desktop.
+            let mut effects = {
+                use raw_window_handle::HasWindowHandle;
+                spotifast::window_effects::Native::new(
+                    cc.window_handle().ok().map(|handle| handle.as_raw()),
+                )
+            };
+            app.effects_backdrop = effects.sync(app.window_effects_native());
             #[cfg(windows)]
             let thumbbar = {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -745,6 +758,7 @@ pub(crate) fn run() -> eframe::Result<()> {
             Ok(Box::new(Shell {
                 app,
                 recovery_checked: false,
+                effects,
                 #[cfg(windows)]
                 thumbbar,
                 #[cfg(feature = "demo")]
@@ -970,6 +984,20 @@ fn native_options(
         persistence_path,
         ..Default::default()
     }
+}
+
+/// The main window made see-through for Window effects: an alpha channel in
+/// its GL surface, which can only be chosen as the window is made. It is
+/// still a rectangle, so it keeps the drop shadow egui otherwise leaves off
+/// transparent undecorated windows.
+fn effects_options(mut options: eframe::NativeOptions, see_through: bool) -> eframe::NativeOptions {
+    if see_through {
+        options.viewport = options
+            .viewport
+            .with_transparent(true)
+            .with_has_shadow(true);
+    }
+    options
 }
 
 /// Points the main window at `window_file`, which a portable copy keeps in
@@ -1340,6 +1368,8 @@ struct Shell {
     app: fastframe_shell::Held<app::App>,
     /// Whether this window's first frame checked that a monitor shows it.
     recovery_checked: bool,
+    /// The compositor material behind this window, for Window effects.
+    effects: spotifast::window_effects::Native,
     #[cfg(windows)]
     thumbbar: spotifast::thumbbar::ThumbBar,
     /// A pending `--demo-shot` capture, if this is a screenshot run.
@@ -1405,6 +1435,9 @@ impl Shell {
     fn draw(&mut self, ui: &mut egui::Ui) {
         let app = &mut *self.app;
         app.frame_ui(ui);
+        // After the frame, so a palette that turned dark in it takes the
+        // dark material with it. Nothing is asked unless something changed.
+        app.effects_backdrop = self.effects.sync(app.window_effects_native());
         if let Some(receipt) = app.update_receipt.take() {
             std::thread::spawn(move || {
                 if let Err(error) = receipt.acknowledge() {
@@ -1566,9 +1599,11 @@ impl eframe::App for Shell {
     }
 
     /// The mini player's window is see-through where the skin leaves it
-    /// out; the big window paints itself over eframe's own ground.
+    /// out, and so is the big window with Window effects, whose surfaces
+    /// paint every pixel at their own opacity; otherwise the big window
+    /// paints itself over eframe's own ground.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.app.settings.winamp_window {
+        if self.app.settings.winamp_window || self.app.effects_window {
             [0.0; 4]
         } else {
             egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()

@@ -1463,6 +1463,9 @@ pub enum Action {
     SetWinampTaskbar(bool),
     /// Windows: draw Spotifast's own title bar instead of the standard one.
     SetCustomTitlebar(bool),
+    /// Windows: turn Window effects on or off, which replaces the native
+    /// main window (its alpha channel is fixed when it is made).
+    SetWindowEffects(bool),
     OpenSkinsFolder,
     /// Pick the folder a playlist's local files play from.
     ChooseLocalFilesFolder,

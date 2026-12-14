@@ -531,6 +531,15 @@ pub struct App {
     /// OS reports network path is available.
     pub network_reachable: bool,
     pub palette: Palette,
+    /// The background fills after Window effects (src/window_effects.rs):
+    /// the palette's own, opaque, unless the window is see-through.
+    pub surfaces: crate::window_effects::Surfaces,
+    /// Whether the open native window was made with an alpha channel for
+    /// Window effects. That is fixed when the window is created, so a change
+    /// of the setting that disagrees with it replaces the window.
+    pub effects_window: bool,
+    /// What the compositor made of the last material asked for.
+    pub effects_backdrop: crate::window_effects::Backdrop,
     /// The language the interface is drawn in: [`Settings::language`]
     /// resolved against the operating system's preferred languages.
     pub locale: crate::i18n::Locale,
@@ -1373,6 +1382,9 @@ impl App {
             control_devices_stale: true,
             offline: false,
             network_reachable: true,
+            surfaces: crate::window_effects::Surfaces::opaque(&palette),
+            effects_window: false,
+            effects_backdrop: crate::window_effects::Backdrop::default(),
             palette,
             locale,
             window_level_supported: true,
@@ -5995,6 +6007,24 @@ impl App {
             self.accent_missing.clear();
             self.accent_failed.clear();
         }
+    }
+
+    /// Whether the main window should be see-through: Window effects are on,
+    /// this platform has them, and the window is the main one (the mini
+    /// player's skin paints its own shape).
+    pub fn window_effects_wanted(&self) -> bool {
+        crate::window_effects::platform_supported()
+            && self.settings.window_effects.enabled
+            && !self.settings.winamp_window
+    }
+
+    /// What the compositor should draw behind the open window, or `None`
+    /// for an opaque one.
+    pub fn window_effects_native(&self) -> Option<crate::window_effects::Wanted> {
+        self.effects_window.then_some(crate::window_effects::Wanted {
+            material: self.settings.window_effects.material,
+            dark: self.palette.dark,
+        })
     }
 
     fn handle_tray(&mut self) {
@@ -14697,6 +14727,21 @@ impl App {
                     }
                 }
             }
+            Action::SetWindowEffects(enabled) => {
+                if self.settings.window_effects.enabled != enabled {
+                    self.settings.window_effects.enabled = enabled;
+                    self.mark_settings_dirty();
+                }
+                if !self.settings.winamp_window
+                    && self.window_effects_wanted() != self.effects_window
+                {
+                    // The window's alpha channel is fixed when its GL
+                    // surface is made. Replace only the native window,
+                    // keeping the page and playback, as the title bar does.
+                    self.switch_intent = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
             Action::SetWinampTaskbar(visible) => {
                 if self.settings.winamp_show_taskbar != visible {
                     self.settings.winamp_show_taskbar = visible;
@@ -15755,6 +15800,13 @@ impl App {
         self.pixels_per_point = ctx.pixels_per_point();
         self.refresh_frame_now();
         self.apply_theme(ctx);
+        // A handful of multiplications: cheaper than knowing whether the
+        // palette or a slider changed.
+        self.surfaces = crate::window_effects::Surfaces::new(
+            &self.palette,
+            &self.settings.window_effects,
+            self.effects_window,
+        );
         let autoscroll_on = crate::autoscroll::enabled(self.settings.middle_click_autoscroll);
         self.autoscroll.begin(ctx, autoscroll_on);
         if self.autoscroll.active() {

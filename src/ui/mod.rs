@@ -316,9 +316,10 @@ fn page_tint(app: &mut App) -> Option<Color32> {
 
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let surface = app.surfaces.window;
     let tint = page_tint(app);
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(Frame::new().fill(surface.fill()))
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let page = app.page().clone();
@@ -338,7 +339,9 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 if app.album_pages.get(id).is_some_and(|page| page.prerelease.is_some()));
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
-            if !countdown && let Some((top, bottom)) = header_wash(&palette, overview, tint) {
+            if !countdown
+                && let Some((top, bottom)) = header_wash(&palette, surface, overview, tint)
+            {
                 widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -571,13 +574,25 @@ fn banner(
 /// blended into the window, stronger on a cover's own page than on an
 /// overview, or else the palette's `tint` fading out, whose alpha is its
 /// strength. `None` leaves the plain window.
+///
+/// Over a see-through window (Window effects) the wash is the art's colour
+/// fading to nothing, laid over the window's own fill: an opaque gradient
+/// would end in a hard band where the glass begins. At full opacity that is
+/// the same picture as the blend.
 fn header_wash(
     palette: &theme::Palette,
+    surface: crate::window_effects::Surface,
     overview: bool,
     art: Option<Color32>,
 ) -> Option<(Color32, Color32)> {
     if let Some(art) = art {
         let strength = if overview { 0.45 } else { 0.85 };
+        if surface.see_through() {
+            return Some((
+                art.gamma_multiply(strength * surface.opacity),
+                Color32::TRANSPARENT,
+            ));
+        }
         return Some((blend(palette.window, art, strength), palette.window));
     }
     (palette.tint.a() > 0).then_some((palette.tint, Color32::TRANSPARENT))
@@ -848,24 +863,43 @@ mod tests {
     #[test]
     fn the_header_fades_from_the_art_or_the_palettes_wash() {
         let mut palette = theme::Palette::dark();
-        assert_eq!(header_wash(&palette, false, None), None);
+        let solid = crate::window_effects::Surfaces::opaque(&palette).window;
+        assert_eq!(header_wash(&palette, solid, false, None), None);
 
         let art = Color32::from_rgb(0x50, 0x38, 0xc8);
-        let (page, _) = header_wash(&palette, false, Some(art)).unwrap();
-        let (overview, _) = header_wash(&palette, true, Some(art)).unwrap();
+        let (page, _) = header_wash(&palette, solid, false, Some(art)).unwrap();
+        let (overview, _) = header_wash(&palette, solid, true, Some(art)).unwrap();
         assert_eq!(page, blend(palette.window, art, 0.85));
         assert_eq!(overview, blend(palette.window, art, 0.45));
 
         palette.tint = Color32::from_black_alpha(24);
         assert_eq!(
-            header_wash(&palette, false, None),
+            header_wash(&palette, solid, false, None),
             Some((palette.tint, Color32::TRANSPARENT))
         );
         assert_eq!(
-            header_wash(&palette, false, Some(art)).unwrap().0,
+            header_wash(&palette, solid, false, Some(art)).unwrap().0,
             page,
             "art wins over the wash"
         );
+    }
+
+    /// Over a see-through window the art's colour fades to nothing on top of
+    /// the window's own fill, so the glass shows below the header with no
+    /// band where an opaque gradient would end.
+    #[test]
+    fn over_glass_the_header_fades_to_nothing() {
+        let palette = theme::Palette::dark();
+        let effects = crate::window_effects::WindowEffects {
+            enabled: true,
+            background_opacity: 0.5,
+            ..Default::default()
+        };
+        let glass = crate::window_effects::Surfaces::new(&palette, &effects, true).window;
+        let art = Color32::from_rgb(0x50, 0x38, 0xc8);
+        let (top, bottom) = header_wash(&palette, glass, false, Some(art)).unwrap();
+        assert_eq!(bottom, Color32::TRANSPARENT);
+        assert_eq!(top, art.gamma_multiply(0.85 * 0.5));
     }
 
     /// The wash sits at the top of an unscrolled page and leaves with the

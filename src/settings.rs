@@ -401,6 +401,9 @@ pub struct Settings {
     /// Windows and Linux: draw Spotifast's own title bar and window buttons
     /// instead of the desktop frame.
     pub custom_titlebar: bool,
+    /// Windows: a see-through main window with a compositor material
+    /// behind it (src/window_effects.rs). Off by default.
+    pub window_effects: crate::window_effects::WindowEffects,
     /// Skin file or folder name. `None` selects the built-in skin.
     pub skin: Option<String>,
     /// Pick a different skin each time the mini player opens; `skin` holds
@@ -560,6 +563,7 @@ impl Default for Settings {
             winamp_window: false,
             winamp_show_taskbar: true,
             custom_titlebar: false,
+            window_effects: crate::window_effects::WindowEffects::default(),
             // New installs open the mini player in our own wide skin; a file
             // that says null keeps the classic one it chose.
             skin: Some(crate::skin::WIDE.into()),

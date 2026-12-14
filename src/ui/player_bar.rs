@@ -46,7 +46,10 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
+    // The cover's tint is mixed into the bar's colour at full strength,
+    // then painted at the bar's Window effects opacity.
+    let surface = app.surfaces.player_bar;
+    let fill = surface.apply(eased_fill(ui.ctx(), surface.base, app.now_playing_tint()));
     egui::Panel::bottom("player-bar")
         .exact_size(theme::PLAYER_BAR_HEIGHT)
         .resizable(false)
@@ -817,7 +820,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
             &mut cell,
             36.0,
             palette.text,
-            palette.window,
+            palette.window.to_opaque(),
             &gettext(app.locale, "Loading…"),
         );
     } else {
@@ -836,7 +839,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
             36.0,
             palette.text,
             hover,
-            palette.window,
+            palette.window.to_opaque(),
             &if playing {
                 gettext(app.locale, "Pause")
             } else {

@@ -19,6 +19,8 @@ const SETTINGS_FILTER_ID: &str = "settings-filter";
 use super::skin_cards::{self, Card};
 use crate::skin_previews::BUILT_IN;
 
+mod window_effects;
+
 /// Whether a settings row matches the filter query (case-insensitive).
 /// An empty query matches everything, so the page reads exactly as
 /// before when the search field is empty.
@@ -1660,6 +1662,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+
+    changed |= window_effects::show(app, ui, &palette, &needle, &mut any_visible);
 
     let proxy = gettext(locale, "Proxy");
     let proxy_rows = [RowText::new(

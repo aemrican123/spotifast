@@ -1909,6 +1909,22 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             }
             "small" => app.settings.skin_scale = Some(1),
             "windows-taskbar" => app.demo_windows_controls = true,
+            // Window effects, before the window is made, for checking the
+            // see-through window against what is behind it.
+            "glass" | "glass-transparent" | "glass-mica" | "glass-mica-alt" => {
+                use crate::window_effects::Material;
+                app.settings.window_effects.enabled = true;
+                app.settings.window_effects.material = match surface {
+                    "glass-transparent" => Material::Transparent,
+                    "glass-mica" => Material::Mica,
+                    "glass-mica-alt" => Material::MicaAlt,
+                    _ => Material::Acrylic,
+                };
+            }
+            "custom-titlebar" => {
+                app.settings.custom_titlebar = true;
+                fastframe_titlebar::set_enabled(true);
+            }
             "start-in-tray" => {
                 app.autostart = Some(fastframe_autostart::State::On(
                     fastframe_autostart::Start::Hidden,
