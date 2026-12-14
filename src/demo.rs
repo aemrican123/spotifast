@@ -1624,6 +1624,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "settings-updates" => {
                 app.winamp.demo_settings_filter = Some("Update automatically".into());
             }
+            // Settings filtered down to the Window effects section.
+            "settings-window-effects" => {
+                app.winamp.demo_settings_filter = Some("Window effects".into());
+            }
             // The update window of a copy that can't update itself, for
             // each way Spotifast is installed.
             "update-aur" | "update-homebrew" | "update-apt" | "update-copr" | "update-nixos"
