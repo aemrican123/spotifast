@@ -6021,10 +6021,11 @@ impl App {
     /// What the compositor should draw behind the open window, or `None`
     /// for an opaque one.
     pub fn window_effects_native(&self) -> Option<crate::window_effects::Wanted> {
-        self.effects_window.then_some(crate::window_effects::Wanted {
-            material: self.settings.window_effects.material,
-            dark: self.palette.dark,
-        })
+        self.effects_window
+            .then_some(crate::window_effects::Wanted {
+                material: self.settings.window_effects.material,
+                dark: self.palette.dark,
+            })
     }
 
     fn handle_tray(&mut self) {

@@ -57,6 +57,61 @@ unsafe extern "C" fn switch_failed(
     );
 }
 
+/// projectM's own messages, such as why its OpenGL check failed. The child
+/// process's stderr reaches the app's.
+unsafe extern "C" fn log_message(
+    message: *const c_char,
+    level: pm::projectm_log_level,
+    _: *mut c_void,
+) {
+    if message.is_null() || level < pm::projectm_log_level_PROJECTM_LOG_LEVEL_WARN {
+        return;
+    }
+    // SAFETY: projectM passes a NUL-terminated string valid for the call.
+    let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
+    eprintln!("projectM: {text}");
+}
+
+/// OpenGL entry points the way a WGL loader finds them: extensions and
+/// anything past 1.1 through `wglGetProcAddress`, the 1.1 core (which it
+/// answers with null or a small sentinel) from opengl32.dll itself.
+#[cfg(windows)]
+mod wgl {
+    use std::ffi::{c_char, c_void};
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+
+    type WglGetProcAddress = unsafe extern "system" fn(*const u8) -> *const c_void;
+
+    fn opengl32() -> HMODULE {
+        static MODULE: OnceLock<usize> = OnceLock::new();
+        // SAFETY: a constant, NUL-terminated name; the module is never freed.
+        *MODULE.get_or_init(|| unsafe { LoadLibraryA(c"opengl32.dll".as_ptr().cast()) as usize })
+            as HMODULE
+    }
+
+    pub unsafe extern "C" fn load(name: *const c_char, _: *mut c_void) -> *mut c_void {
+        let module = opengl32();
+        if module.is_null() || name.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: opengl32 exports wglGetProcAddress with this signature.
+        let wgl = unsafe { GetProcAddress(module, c"wglGetProcAddress".as_ptr().cast()) }
+            .map(|f| unsafe { std::mem::transmute::<_, WglGetProcAddress>(f) });
+        if let Some(wgl) = wgl {
+            // SAFETY: a context is current and `name` is NUL-terminated.
+            let found = unsafe { wgl(name.cast()) } as isize;
+            if !matches!(found, -1..=3) {
+                return found as *mut c_void;
+            }
+        }
+        // SAFETY: as above.
+        unsafe { GetProcAddress(module, name.cast()) }
+            .map_or(std::ptr::null_mut(), |f| f as *mut c_void)
+    }
+}
+
 #[cfg(windows)]
 unsafe extern "C" {
     /// GLEW, which libprojectM reads OpenGL through on Windows, has to be
@@ -78,6 +133,19 @@ impl Engine {
                 glewInit();
             });
         }
+        // SAFETY: the callback copies the message before returning.
+        unsafe {
+            pm::projectm_set_log_callback(Some(log_message), false, std::ptr::null_mut());
+        }
+        // On Windows projectM's own resolver can fail to see the context
+        // that is current ("No current GL context"), so hand it the same
+        // lookup a WGL loader uses. Elsewhere its own resolver works.
+        #[cfg(windows)]
+        // SAFETY: the context is current; the loader only reads opengl32.
+        let handle = unsafe {
+            pm::projectm_create_with_opengl_load_proc(Some(wgl::load), std::ptr::null_mut())
+        };
+        #[cfg(not(windows))]
         // SAFETY: the context is current; a null handle is the documented
         // way projectM says it cannot work in it.
         let handle = unsafe { pm::projectm_create() };
