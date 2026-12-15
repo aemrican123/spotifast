@@ -31,7 +31,9 @@ param(
     [switch]$Force
 )
 
-$ErrorActionPreference = "Stop"
+# Native tools (git, cargo) write progress to stderr; Windows PowerShell 5
+# would turn that into errors under "Stop". Exit codes are checked instead.
+$ErrorActionPreference = "Continue"
 $LogDir = Join-Path $env:LOCALAPPDATA "spotifast-fork-update"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $Log = Join-Path $LogDir "update.log"
@@ -56,7 +58,7 @@ function Show-Notice([string]$Title, [string]$Text) {
 }
 
 function Invoke-Git {
-    $output = & git -C $Repo @args 2>&1
+    $output = & git -C $Repo @args 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed: $output" }
     $output
 }
@@ -66,6 +68,9 @@ if ((Test-Path $Log) -and (Get-Item $Log).Length -gt 1MB) {
     Move-Item -Force $Log "$Log.old"
 }
 
+$merged = $false
+$before = $null
+$installedNew = $false
 $mutex = New-Object System.Threading.Mutex($false, "Local\spotifast-fork-update")
 if (-not $mutex.WaitOne(0)) { Write-Log "Another update is running."; exit 0 }
 
@@ -101,7 +106,6 @@ try {
         exit 0
     }
 
-    $merged = $false
     if ($behind -gt 0) {
         Write-Log "Merging $behind upstream commit(s)."
         & git -C $Repo merge --no-edit "$Upstream/$UpstreamBranch" 2>&1 | ForEach-Object { Write-Log "  $_" }
@@ -142,13 +146,14 @@ try {
         ForEach-Object { try { Remove-Item -Force $_.FullName } catch {} }
     if (Test-Path $dest) {
         # Windows lets a running executable be renamed, not overwritten.
-        Move-Item -Force $dest ("$dest.old-" + (Get-Date -Format "yyyyMMddHHmmss"))
+        Move-Item -ErrorAction Stop -Force $dest ("$dest.old-" + (Get-Date -Format "yyyyMMddHHmmss"))
     }
-    Copy-Item -Force $exe $dest
+    Copy-Item -ErrorAction Stop -Force $exe $dest
     # Never leave the marker that would let the official updater replace it.
     Remove-Item -Force (Join-Path $InstallDir "spotifast-installer.txt") -ErrorAction SilentlyContinue
     $head = (Invoke-Git rev-parse HEAD).Trim()
     Set-Content -Path $stamp -Value $head
+    $installedNew = $true
 
     $running = Get-Process spotifast -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) }
@@ -159,6 +164,10 @@ try {
     }
 } catch {
     Write-Log "Failed: $_"
+    if ($merged -and -not $installedNew -and $before) {
+        & git -C $Repo reset --hard $before 2>&1 | Out-Null
+        Write-Log "Undid the merge; the branch is back at $($before.Substring(0, 7))."
+    }
     Show-Notice "Spotifast fork" "The update failed; see $Log."
     exit 1
 } finally {
